@@ -496,6 +496,44 @@ describe("managed tool installations", () => {
 		})
 	}
 
+	it("adds make's directory to PATH on Windows when sh.exe is beside make", async () => {
+		await withTemporaryRoot(async (root) => {
+			const msysBin = path.join(root, "msys-bin")
+			await fs.mkdir(msysBin, { recursive: true })
+			const makePath = path.join(msysBin, "make.exe")
+			const shPath = path.join(msysBin, "sh.exe")
+			await fs.writeFile(makePath, "make")
+			await fs.writeFile(shPath, "sh")
+			const calls: ProcessCall[] = []
+			let compatEnv: typeof process.env | undefined
+			const build = fakeBuild("v", calls, "win32")
+			await installTool("v", revision, root, undefined, {
+				platform: "win32",
+				findExecutable: (name) => (name === "make" ? makePath : undefined),
+				run: async (command, args, options) => {
+					const result = await build(command, args, options)
+					if (args[0] === "v1") {
+						compatEnv = options.env
+					}
+					if (args.includes("checkout")) {
+						const helperDirectory = path.join(options.cwd, "cmd", "tools")
+						await fs.mkdir(helperDirectory, { recursive: true })
+						await fs.writeFile(
+							path.join(helperDirectory, "install_v1_fallback.sh"),
+							"installer",
+						)
+					}
+					return result
+				},
+			})
+			assert.ok(compatEnv)
+			const pathKey = Object.keys(compatEnv).find((key) => key.toUpperCase() === "PATH")
+			assert.ok(pathKey)
+			const pathEntries = (compatEnv[pathKey] ?? "").split(path.delimiter)
+			assert.ok(pathEntries.includes(msysBin))
+		})
+	})
+
 	it("does not accept copied metadata for an external or symlinked executable", async (t) => {
 		await withTemporaryRoot(async (root) => {
 			const installed = await installTool("v", revision, root, undefined, {

@@ -265,6 +265,47 @@ function windowsMakeCommand(findExecutable: typeof findInPath): string {
 	)
 }
 
+async function isRegularFile(filePath: string): Promise<boolean> {
+	return fs.stat(filePath).then(
+		(stat) => stat.isFile(),
+		() => false,
+	)
+}
+
+/**
+ * GNU Make on Windows falls back to cmd.exe unless sh.exe is on PATH, which
+ * breaks POSIX shell recipes in V's GNUmakefile (e.g. `vc/.git/config`).
+ */
+async function ensureWindowsShellOnPath(
+	env: typeof process.env,
+	makeExecutable: string,
+): Promise<typeof process.env> {
+	const pathKey = Object.keys(env).find((key) => key.toUpperCase() === "PATH") ?? "PATH"
+	const currentPath = env[pathKey] ?? ""
+	const entries = currentPath.split(path.delimiter).filter(Boolean)
+	for (const dir of entries) {
+		if (await isRegularFile(path.join(dir, "sh.exe"))) {
+			return env
+		}
+	}
+	const candidates = [
+		path.dirname(makeExecutable),
+		env.ProgramFiles ? path.join(env.ProgramFiles, "Git", "usr", "bin") : "",
+		env["ProgramFiles(x86)"] ? path.join(env["ProgramFiles(x86)"], "Git", "usr", "bin") : "",
+		"C:\\msys64\\usr\\bin",
+		"C:\\msys32\\usr\\bin",
+	].filter(Boolean)
+	for (const dir of candidates) {
+		if (await isRegularFile(path.join(dir, "sh.exe"))) {
+			return {
+				...env,
+				[pathKey]: currentPath ? `${currentPath}${path.delimiter}${dir}` : dir,
+			}
+		}
+	}
+	return env
+}
+
 /** Build a new, isolated installation. The caller switches settings only after success. */
 export async function installTool(
 	tool: ToolName,
@@ -414,7 +455,14 @@ export async function installTool(
 				options.onProgress?.(
 					"Preparing V language server compatibility (requires GNU make and a shell)…",
 				)
-				await execute(compatibilityMake, ["v1"], { timeoutMs: 15 * 60 * 1000 })
+				const compatibilityEnv =
+					platform === "win32"
+						? await ensureWindowsShellOnPath(env, compatibilityMake)
+						: env
+				await execute(compatibilityMake, ["v1"], {
+					env: compatibilityEnv,
+					timeoutMs: 15 * 60 * 1000,
+				})
 			}
 		} else {
 			await execute(compiler!, ["-new-compiler", "-o", executable, "."], {
