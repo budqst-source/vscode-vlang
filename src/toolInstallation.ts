@@ -465,9 +465,20 @@ export async function installTool(
 				})
 			}
 		} else {
-			await execute(compiler!, ["-new-compiler", "-o", executable, "."], {
-				timeoutMs: 15 * 60 * 1000,
-			})
+			try {
+				await execute(compiler!, ["-new-compiler", "-o", executable, "."], {
+					timeoutMs: 15 * 60 * 1000,
+				})
+			} catch (error) {
+				checkCancelled(options.signal)
+				if (error instanceof Error && /unknown option.*-new-compiler/i.test(error.message)) {
+					await execute(compiler!, ["-o", executable, "."], {
+						timeoutMs: 15 * 60 * 1000,
+					})
+				} else {
+					throw error
+				}
+			}
 		}
 		if (!(await fs.lstat(executable)).isFile()) {
 			throw new Error("The build did not produce a regular executable file.")

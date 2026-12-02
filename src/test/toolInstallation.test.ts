@@ -304,6 +304,31 @@ describe("managed tool installations", () => {
 		})
 	})
 
+	it("retries building VLS without -new-compiler when the compiler removed that flag", async () => {
+		await withTemporaryRoot(async (root) => {
+			const calls: ProcessCall[] = []
+			const build = fakeBuild("vls", calls)
+			const installed = await installTool("vls", revision, root, "/configured/v", {
+				run: async (command, args, options) => {
+					if (command === "/configured/v" && args[0] === "-new-compiler" && args.includes("-o")) {
+						calls.push({ command, args, options })
+						throw new Error("v.exe failed (exit 1). unknown option `-new-compiler`")
+					}
+					return build(command, args, options)
+				},
+			})
+			assert.ok(
+				calls.some(
+					(call) =>
+						call.command === "/configured/v" &&
+						call.args[0] === "-o" &&
+						call.args[1] === installed.executable,
+				),
+			)
+			assert.ok(await readManagedToolInstallation(installed.executable, "vls", root))
+		})
+	})
+
 	it("rejects VLS builds which do not complete LSP initialization", async () => {
 		await withTemporaryRoot(async (root) => {
 			const unsupported = JSON.stringify({
